@@ -5,6 +5,8 @@
 -- 고치지 않고 쌓는다. 내용을 바꿀 때는 ld_version 을 올린 새 행을 넣는다.
 -- 시행일(ld_effectivedate)이 지난 것 중 가장 높은 버전이 현재 문서이고,
 -- 이전 버전도 계속 열람할 수 있다. 시행 전인 행만 수정·삭제할 수 있다.
+-- 시행 전인 행 가운데 시행일에 현재 문서가 될 행은 '시행 예정'으로 미리 공개된다
+-- (바뀔 날짜와 내용을 시행일 전에 알린다).
 --
 -- ld_project       : projects_tb.p_id
 -- ld_type          : URL 에 쓰이는 문서 종류. terms, privacy, location 등 (소문자·숫자·하이픈)
@@ -12,7 +14,7 @@
 -- ld_version       : (프로젝트, 종류, 언어) 안에서 1부터 서버가 매긴다
 -- ld_title         : 페이지 제목. "개인정보 처리방침" 등
 -- ld_body          : 본문 (마크다운)
--- ld_effectivedate : 시행일. 이 날부터 공개된다
+-- ld_effectivedate : 시행일. 이 날부터 현재 문서가 된다
 CREATE TABLE IF NOT EXISTS legaldoc_tb (
     ld_id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '문서 ID',
     ld_project       BIGINT       NOT NULL COMMENT '프로젝트 ID',
