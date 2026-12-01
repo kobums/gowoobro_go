@@ -165,10 +165,9 @@ func (p *LegaldocManager) FindByType(project int64, doctype string) []Legaldoc {
 //   - upcoming: 시행일이 아직 오지 않은 버전, 시행일이 이른 것부터. 바뀔 날짜와 내용을
 //     시행일 전에 알리려고 공개한다(개인정보 처리방침은 바꾸기 전에 알려야 한다).
 //
-// 현재 문서는 시행된 버전 가운데 가장 높은 버전이다. 그래서 더 높은 버전이 같은 날이나 그보다
-// 먼저 시행되는 버전은 한 번도 현재 문서가 되지 못한다(supersededLegaldoc). 이런 버전은 시행 전이든
-// 뒤든 어느 묶음에도 넣지 않는다 — '시행 예정'이나 '이전 버전'으로 보여 주면 틀린 안내가 된다.
-// 그러면 upcoming 의 버전은 모두 지금 문서보다 높고, 시행일에 현재 문서가 된다.
+// 현재 문서는 시행된 버전 가운데 가장 높은 버전이다. 그래서 한 번도 현재 문서가 되지 못하는 버전이
+// 생긴다(supersededLegaldoc). 이런 버전은 어느 묶음에도 넣지 않는다 — '시행 예정'이나 '이전 버전'으로
+// 보여 주면 틀린 안내가 된다. 그러면 upcoming 의 버전은 모두 지금 문서보다 높고, 시행일에 현재 문서가 된다.
 // 각각 비어 있어도 nil 이 아니라 길이 0 인 슬라이스라서 JSON 으로 [] 가 된다.
 func SplitLegaldocs(docs []Legaldoc, lang string, today string) (effective []Legaldoc, upcoming []Legaldoc) {
 	same := []Legaldoc{}
@@ -181,7 +180,7 @@ func SplitLegaldocs(docs []Legaldoc, lang string, today string) (effective []Leg
 	effective, upcoming = []Legaldoc{}, []Legaldoc{}
 	for _, d := range same {
 		switch {
-		case supersededLegaldoc(same, d):
+		case supersededLegaldoc(same, d, today):
 		case d.Effectivedate <= today:
 			effective = append(effective, d)
 		default:
@@ -199,11 +198,18 @@ func SplitLegaldocs(docs []Legaldoc, lang string, today string) (effective []Leg
 	return effective, upcoming
 }
 
-// supersededLegaldoc 은 같은 문서(docs)에 d 보다 높은 버전이 같은 날이나 그보다 먼저 시행되는지 본다.
-// 그렇다면 d 는 시행일이 와도 현재 문서가 되지 못한다.
-func supersededLegaldoc(docs []Legaldoc, d Legaldoc) bool {
+// supersededLegaldoc 은 d 가 한 번도 현재 문서가 되지 못하는지 본다. docs 는 d 와 같은 문서의 버전들이다.
+//
+//   - 더 높은 버전이 d 보다 먼저 시행되면 d 는 시행일이 와도 현재 문서가 되지 못한다.
+//   - d 가 시행 전이고 더 높은 버전이 같은 날 시행돼도 마찬가지다.
+//   - 이미 시행된 d 와 더 높은 버전의 시행일이 같으면 d 를 남긴다. 그날 d 를 먼저 등록해 현재 문서로
+//     보이다가 같은 날짜로 고친 버전을 올렸을 수 있기 때문이다(날짜만으로는 구별되지 않는다).
+func supersededLegaldoc(docs []Legaldoc, d Legaldoc, today string) bool {
 	for _, w := range docs {
-		if w.Version > d.Version && w.Effectivedate <= d.Effectivedate {
+		if w.Version <= d.Version {
+			continue
+		}
+		if w.Effectivedate < d.Effectivedate || (w.Effectivedate == d.Effectivedate && d.Effectivedate > today) {
 			return true
 		}
 	}

@@ -13,8 +13,8 @@ import (
 //
 // 공개 조회(Current, Read)는 시행된 버전과 시행 예정인 버전을 내준다. 시행 예정인
 // 버전은 바뀔 날짜와 내용을 시행일 전에 알리려고 공개한다 — 개인정보 처리방침은
-// 바꾸기 전에 알려야 한다. 한 번도 현재 문서가 되지 못하는 버전(더 높은 버전이 같은
-// 날이나 먼저 시행되는 버전)은 내주지 않는다. 고르는 규칙은 models.SplitLegaldocs 에 있다.
+// 바꾸기 전에 알려야 한다. 한 번도 현재 문서가 되지 못하는 버전은 내주지 않는다.
+// 고르는 규칙은 models.SplitLegaldocs 에 있다.
 // 모든 버전 목록은 관리자 전용인 Index 로만 볼 수 있다. 어느 경로가 공개인지는
 // router/auth.go 의 isPublicPath 가 정한다.
 type LegaldocController struct {
