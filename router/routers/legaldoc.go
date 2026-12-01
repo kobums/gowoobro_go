@@ -11,8 +11,8 @@ import (
 
 // SetupLegaldocRoutes 는 약관·개인정보 처리방침 API 를 건다.
 //
-//	GET    /legaldocs/current?project=&type=&lang=  공개. 시행 중인 문서 + 버전 목록
-//	GET    /legaldocs/:id                           공개. 특정 버전(시행된 것만)
+//	GET    /legaldocs/current?project=&type=&lang=  공개. 시행 중인 문서 + 시행된 버전 목록 + 시행 예정 목록 + 오늘
+//	GET    /legaldocs/:id                           공개. 특정 버전(시행된 것과 시행 예정인 것만)
 //	GET    /legaldocs?project=                      관리자. 시행 전 포함 전체
 //	POST   /legaldocs                               관리자. 새 버전 등록
 //	PUT    /legaldocs                               관리자. 시행 전 버전 수정

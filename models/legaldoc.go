@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -151,10 +152,104 @@ func (p *LegaldocManager) FindByProject(project int64) []Legaldoc {
 	return p.query("select "+legaldocColumns+" from legaldoc_tb where ld_project = ? order by ld_type, ld_lang, ld_version desc", project)
 }
 
-// FindEffective 는 today 까지 시행된 버전을 최신순으로 돌려준다. 첫 번째가 현재 문서다.
-func (p *LegaldocManager) FindEffective(project int64, doctype string, lang string, today string) []Legaldoc {
-	return p.query("select "+legaldocColumns+" from legaldoc_tb where ld_project = ? and ld_type = ? and ld_lang = ? and ld_effectivedate <= ? order by ld_version desc",
-		project, doctype, lang, today)
+// FindByType 은 한 프로젝트의 한 문서 종류를 언어·시행 여부와 상관없이 모두 돌려준다.
+// 공개 페이지에 어느 버전을 보여 줄지는 PickLegaldocLang·SplitLegaldocs 가 정한다.
+func (p *LegaldocManager) FindByType(project int64, doctype string) []Legaldoc {
+	return p.query("select "+legaldocColumns+" from legaldoc_tb where ld_project = ? and ld_type = ? order by ld_lang, ld_version desc",
+		project, doctype)
+}
+
+// SplitLegaldocs 는 docs 가운데 lang 의 버전을 공개 페이지에 보여 줄 두 묶음으로 나눈다.
+//
+//   - effective: today 까지 시행된 버전, 높은 버전부터. 첫 번째가 지금 시행 중인 문서다.
+//   - upcoming: 시행일이 아직 오지 않은 버전, 시행일이 이른 것부터. 바뀔 날짜와 내용을
+//     시행일 전에 알리려고 공개한다(개인정보 처리방침은 바꾸기 전에 알려야 한다).
+//
+// 현재 문서는 시행된 버전 가운데 가장 높은 버전이다. 그래서 한 번도 현재 문서가 되지 못하는 버전이
+// 생긴다(supersededLegaldoc). 이런 버전은 어느 묶음에도 넣지 않는다 — '시행 예정'이나 '이전 버전'으로
+// 보여 주면 틀린 안내가 된다. 그러면 upcoming 의 버전은 모두 지금 문서보다 높고, 시행일에 현재 문서가 된다.
+// 각각 비어 있어도 nil 이 아니라 길이 0 인 슬라이스라서 JSON 으로 [] 가 된다.
+func SplitLegaldocs(docs []Legaldoc, lang string, today string) (effective []Legaldoc, upcoming []Legaldoc) {
+	same := []Legaldoc{}
+	for _, d := range docs {
+		if d.Lang == lang {
+			same = append(same, d)
+		}
+	}
+
+	effective, upcoming = []Legaldoc{}, []Legaldoc{}
+	for _, d := range same {
+		switch {
+		case supersededLegaldoc(same, d, today):
+		case d.Effectivedate <= today:
+			effective = append(effective, d)
+		default:
+			upcoming = append(upcoming, d)
+		}
+	}
+
+	sort.SliceStable(effective, func(i, j int) bool { return effective[i].Version > effective[j].Version })
+	sort.SliceStable(upcoming, func(i, j int) bool {
+		if upcoming[i].Effectivedate != upcoming[j].Effectivedate {
+			return upcoming[i].Effectivedate < upcoming[j].Effectivedate
+		}
+		return upcoming[i].Version < upcoming[j].Version
+	})
+	return effective, upcoming
+}
+
+// supersededLegaldoc 은 d 가 한 번도 현재 문서가 되지 못하는지 본다. docs 는 d 와 같은 문서의 버전들이다.
+//
+//   - 더 높은 버전이 d 보다 먼저 시행되면 d 는 시행일이 와도 현재 문서가 되지 못한다.
+//   - d 가 시행 전이고 더 높은 버전이 같은 날 시행돼도 마찬가지다.
+//   - 이미 시행된 d 와 더 높은 버전의 시행일이 같으면 d 를 남긴다. 그날 d 를 먼저 등록해 현재 문서로
+//     보이다가 같은 날짜로 고친 버전을 올렸을 수 있기 때문이다(날짜만으로는 구별되지 않는다).
+func supersededLegaldoc(docs []Legaldoc, d Legaldoc, today string) bool {
+	for _, w := range docs {
+		if w.Version <= d.Version {
+			continue
+		}
+		if w.Effectivedate < d.Effectivedate || (w.Effectivedate == d.Effectivedate && d.Effectivedate > today) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPublicLegaldoc 은 doc 을 공개 API 로 내줘도 되는지 본다. docs 는 doc 과 같은 프로젝트·종류의
+// 모든 버전이다. doc 의 언어에서 시행됐거나 시행 예정인 버전(SplitLegaldocs 가 고른 것)이어야 한다.
+func IsPublicLegaldoc(docs []Legaldoc, doc Legaldoc, today string) bool {
+	effective, upcoming := SplitLegaldocs(docs, doc.Lang, today)
+	for _, d := range append(effective, upcoming...) {
+		if d.Id == doc.Id {
+			return true
+		}
+	}
+	return false
+}
+
+// PickLegaldocLang 은 공개 페이지에 쓸 언어를 고른다.
+//
+// 요청한 언어(lang)에 시행된 버전이 있으면 그 언어, 없고 한국어에 시행된 버전이 있으면 한국어다.
+// 시행 중인 문서를 시행 예정인 버전보다 먼저 보여 주려고 시행된 버전부터 본다.
+// 어느 쪽에도 시행된 버전이 없으면(처음 낸 버전이 아직 시행 전) 같은 순서로 시행 예정인 버전이 있는 언어를 고른다.
+// 아무 버전도 없으면 lang 을 그대로 돌려준다.
+func PickLegaldocLang(docs []Legaldoc, lang string, today string) string {
+	langs := []string{lang}
+	if lang != "ko" {
+		langs = append(langs, "ko")
+	}
+	for _, l := range langs {
+		if effective, _ := SplitLegaldocs(docs, l, today); len(effective) > 0 {
+			return l
+		}
+	}
+	for _, l := range langs {
+		if _, upcoming := SplitLegaldocs(docs, l, today); len(upcoming) > 0 {
+			return l
+		}
+	}
+	return lang
 }
 
 // Insert 는 (프로젝트, 종류, 언어)의 다음 버전 번호를 매겨 새 행을 넣는다.
