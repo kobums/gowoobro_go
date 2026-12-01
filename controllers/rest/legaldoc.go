@@ -3,6 +3,7 @@ package rest
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"gowoobro/controllers"
 	"gowoobro/models"
@@ -12,7 +13,8 @@ import (
 //
 // 공개 조회(Current, Read)는 시행된 버전과 시행 예정인 버전을 내준다. 시행 예정인
 // 버전은 바뀔 날짜와 내용을 시행일 전에 알리려고 공개한다 — 개인정보 처리방침은
-// 바꾸기 전에 알려야 한다. 어느 버전이 시행 예정인지는 models.SplitLegaldocs 가 정한다.
+// 바꾸기 전에 알려야 한다. 한 번도 현재 문서가 되지 못하는 버전(더 높은 버전이 같은
+// 날이나 먼저 시행되는 버전)은 내주지 않는다. 고르는 규칙은 models.SplitLegaldocs 에 있다.
 // 모든 버전 목록은 관리자 전용인 Index 로만 볼 수 있다. 어느 경로가 공개인지는
 // router/auth.go 의 isPublicPath 가 정한다.
 type LegaldocController struct {
@@ -54,12 +56,15 @@ func (c *LegaldocController) Index(project int64) {
 
 // Current 는 지금 시행 중인 문서(item), 그동안 시행된 버전 목록(versions, 최신순),
 // 시행 예정인 버전 목록(upcoming, 시행일이 이른 것부터), 서버 기준 오늘(today)을 돌려준다.
-// 언어는 models.PickLegaldocLang 이 고른다 — 요청한 언어의 문서가 없으면 한국어 문서다.
+// 언어는 models.PickLegaldocLang 이 고른다 — 요청한 언어에 시행된 문서가 없으면 한국어 문서다.
 // 시행된 버전이 없으면(처음 낸 버전이 아직 시행 전) item 은 null 이고 upcoming 만 채워진다.
 func (c *LegaldocController) Current(project int64, doctype string, lang string) {
 	manager := models.NewLegaldocManager(c.NewConnection())
 	today := models.LegaldocToday()
 
+	// 저장할 때처럼(Legaldoc.Normalize) 맞춘다. 언어는 Go 에서 비교하므로 대소문자가 달라도 같은 언어로 봐야 한다.
+	doctype = strings.ToLower(strings.TrimSpace(doctype))
+	lang = strings.ToLower(strings.TrimSpace(lang))
 	if lang == "" {
 		lang = "ko"
 	}
@@ -79,8 +84,8 @@ func (c *LegaldocController) Current(project int64, doctype string, lang string)
 }
 
 // Read 는 특정 버전과 같은 문서(프로젝트·종류·언어)의 versions·upcoming·today 를 돌려준다.
-// 시행된 버전과 시행 예정인 버전만 내준다. 시행일이 와도 지금 문서가 되지 못하는 시행 전
-// 버전(upcoming 에서 빠진 것)은 없는 것으로 취급한다 — '시행 예정'으로 보여 주면 틀린 안내가 된다.
+// 시행된 버전과 시행 예정인 버전만 내준다(models.IsPublicLegaldoc). 한 번도 현재 문서가 되지
+// 못하는 버전은 없는 버전과 똑같이 item 만 null 로 돌려준다 — 둘을 구별할 수 없게 한다.
 func (c *LegaldocController) Read(id int64) {
 	manager := models.NewLegaldocManager(c.NewConnection())
 	today := models.LegaldocToday()
@@ -91,25 +96,17 @@ func (c *LegaldocController) Read(id int64) {
 		return
 	}
 
-	effective, upcoming := models.SplitLegaldocs(manager.FindByType(item.Project, item.Type), item.Lang, today)
-	if item.Effectivedate > today && !containsLegaldoc(upcoming, item.Id) {
+	docs := manager.FindByType(item.Project, item.Type)
+	if !models.IsPublicLegaldoc(docs, *item, today) {
 		c.Set("item", nil)
 		return
 	}
 
+	effective, upcoming := models.SplitLegaldocs(docs, item.Lang, today)
 	c.Set("item", item)
 	c.Set("today", today)
 	c.setVersions("versions", effective)
 	c.setVersions("upcoming", upcoming)
-}
-
-func containsLegaldoc(items []models.Legaldoc, id int64) bool {
-	for _, d := range items {
-		if d.Id == id {
-			return true
-		}
-	}
-	return false
 }
 
 // Insert 는 새 버전을 등록한다. 버전 번호는 서버가 매긴다.
@@ -145,7 +142,7 @@ func (c *LegaldocController) pending(manager *models.LegaldocManager, id int64, 
 		return nil
 	}
 	if saved.Effectivedate <= today {
-		// 이미 공개된 문서는 사용자가 동의한 내용이다. 고치지 않고 새 버전을 쌓는다.
+		// 이미 시행된 문서는 사용자가 동의한 내용이다. 고치지 않고 새 버전을 쌓는다.
 		c.fail(http.StatusConflict, errors.New("already effective; register a new version instead"))
 		return nil
 	}

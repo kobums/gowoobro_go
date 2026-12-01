@@ -153,51 +153,43 @@ func (p *LegaldocManager) FindByProject(project int64) []Legaldoc {
 }
 
 // FindByType 은 한 프로젝트의 한 문서 종류를 언어·시행 여부와 상관없이 모두 돌려준다.
-// 공개 페이지에 어느 판을 보여 줄지는 PickLegaldocLang·SplitLegaldocs 가 정한다.
+// 공개 페이지에 어느 버전을 보여 줄지는 PickLegaldocLang·SplitLegaldocs 가 정한다.
 func (p *LegaldocManager) FindByType(project int64, doctype string) []Legaldoc {
 	return p.query("select "+legaldocColumns+" from legaldoc_tb where ld_project = ? and ld_type = ? order by ld_lang, ld_version desc",
 		project, doctype)
 }
 
-// SplitLegaldocs 는 docs 가운데 lang 의 판을 공개 페이지에 보여 줄 두 묶음으로 나눈다.
+// SplitLegaldocs 는 docs 가운데 lang 의 버전을 공개 페이지에 보여 줄 두 묶음으로 나눈다.
 //
-//   - effective: today 까지 시행된 판, 높은 판부터. 첫 번째가 지금 시행 중인 문서다.
-//   - upcoming: 시행일이 아직 오지 않은 판 가운데 시행일에 지금 문서가 될 판, 시행일이 이른 것부터.
-//     바뀔 날짜와 내용을 시행일 전에 알리려고 공개한다(개인정보 처리방침은 바꾸기 전에 알려야 한다).
+//   - effective: today 까지 시행된 버전, 높은 버전부터. 첫 번째가 지금 시행 중인 문서다.
+//   - upcoming: 시행일이 아직 오지 않은 버전, 시행일이 이른 것부터. 바뀔 날짜와 내용을
+//     시행일 전에 알리려고 공개한다(개인정보 처리방침은 바꾸기 전에 알려야 한다).
 //
-// 시행일이 와도 지금 문서가 되지 못하는 판은 upcoming 에서 뺀다. 지금 문서보다 낮은 판이거나,
-// 더 높은 판이 같은 날이나 그보다 먼저 시행되는 판이다(지금 문서는 시행된 판 가운데 가장 높은 판이다).
-// 둘 다 빈 목록이면 nil 이 아니라 길이 0 인 슬라이스라서 JSON 으로 [] 가 된다.
+// 현재 문서는 시행된 버전 가운데 가장 높은 버전이다. 그래서 더 높은 버전이 같은 날이나 그보다
+// 먼저 시행되는 버전은 한 번도 현재 문서가 되지 못한다(supersededLegaldoc). 이런 버전은 시행 전이든
+// 뒤든 어느 묶음에도 넣지 않는다 — '시행 예정'이나 '이전 버전'으로 보여 주면 틀린 안내가 된다.
+// 그러면 upcoming 의 버전은 모두 지금 문서보다 높고, 시행일에 현재 문서가 된다.
+// 각각 비어 있어도 nil 이 아니라 길이 0 인 슬라이스라서 JSON 으로 [] 가 된다.
 func SplitLegaldocs(docs []Legaldoc, lang string, today string) (effective []Legaldoc, upcoming []Legaldoc) {
-	effective = []Legaldoc{}
-	pending := []Legaldoc{}
+	same := []Legaldoc{}
 	for _, d := range docs {
+		if d.Lang == lang {
+			same = append(same, d)
+		}
+	}
+
+	effective, upcoming = []Legaldoc{}, []Legaldoc{}
+	for _, d := range same {
 		switch {
-		case d.Lang != lang:
+		case supersededLegaldoc(same, d):
 		case d.Effectivedate <= today:
 			effective = append(effective, d)
 		default:
-			pending = append(pending, d)
+			upcoming = append(upcoming, d)
 		}
 	}
-	sort.SliceStable(effective, func(i, j int) bool { return effective[i].Version > effective[j].Version })
 
-	upcoming = []Legaldoc{}
-	for _, u := range pending {
-		if len(effective) > 0 && u.Version <= effective[0].Version {
-			continue
-		}
-		superseded := false
-		for _, w := range pending {
-			if w.Version > u.Version && w.Effectivedate <= u.Effectivedate {
-				superseded = true
-				break
-			}
-		}
-		if !superseded {
-			upcoming = append(upcoming, u)
-		}
-	}
+	sort.SliceStable(effective, func(i, j int) bool { return effective[i].Version > effective[j].Version })
 	sort.SliceStable(upcoming, func(i, j int) bool {
 		if upcoming[i].Effectivedate != upcoming[j].Effectivedate {
 			return upcoming[i].Effectivedate < upcoming[j].Effectivedate
@@ -207,12 +199,35 @@ func SplitLegaldocs(docs []Legaldoc, lang string, today string) (effective []Leg
 	return effective, upcoming
 }
 
+// supersededLegaldoc 은 같은 문서(docs)에 d 보다 높은 버전이 같은 날이나 그보다 먼저 시행되는지 본다.
+// 그렇다면 d 는 시행일이 와도 현재 문서가 되지 못한다.
+func supersededLegaldoc(docs []Legaldoc, d Legaldoc) bool {
+	for _, w := range docs {
+		if w.Version > d.Version && w.Effectivedate <= d.Effectivedate {
+			return true
+		}
+	}
+	return false
+}
+
+// IsPublicLegaldoc 은 doc 을 공개 API 로 내줘도 되는지 본다. docs 는 doc 과 같은 프로젝트·종류의
+// 모든 버전이다. doc 의 언어에서 시행됐거나 시행 예정인 버전(SplitLegaldocs 가 고른 것)이어야 한다.
+func IsPublicLegaldoc(docs []Legaldoc, doc Legaldoc, today string) bool {
+	effective, upcoming := SplitLegaldocs(docs, doc.Lang, today)
+	for _, d := range append(effective, upcoming...) {
+		if d.Id == doc.Id {
+			return true
+		}
+	}
+	return false
+}
+
 // PickLegaldocLang 은 공개 페이지에 쓸 언어를 고른다.
 //
-// 요청한 언어(lang)에 시행된 판이 있으면 그 언어, 없고 한국어에 시행된 판이 있으면 한국어다.
-// 시행 중인 문서를 시행 예정인 판보다 먼저 보여 주려고 시행된 판부터 본다.
-// 어느 쪽에도 시행된 판이 없으면(처음 낸 판이 아직 시행 전) 같은 순서로 시행 예정인 판이 있는 언어를 고른다.
-// 아무 판도 없으면 lang 을 그대로 돌려준다.
+// 요청한 언어(lang)에 시행된 버전이 있으면 그 언어, 없고 한국어에 시행된 버전이 있으면 한국어다.
+// 시행 중인 문서를 시행 예정인 버전보다 먼저 보여 주려고 시행된 버전부터 본다.
+// 어느 쪽에도 시행된 버전이 없으면(처음 낸 버전이 아직 시행 전) 같은 순서로 시행 예정인 버전이 있는 언어를 고른다.
+// 아무 버전도 없으면 lang 을 그대로 돌려준다.
 func PickLegaldocLang(docs []Legaldoc, lang string, today string) string {
 	langs := []string{lang}
 	if lang != "ko" {

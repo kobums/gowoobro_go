@@ -27,23 +27,28 @@ func TestSplitLegaldocs(t *testing.T) {
 		effective string // 기대하는 id 순서
 		upcoming  string
 	}{
-		{"시행된 판만 있으면 높은 판부터",
+		{"시행된 버전만 있으면 높은 버전부터",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-11-20")}, "[2 1]", "[]"},
-		{"오늘 시행되는 판은 시행된 판이다",
+		{"오늘 시행되는 버전은 시행된 버전이다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, testToday)}, "[2 1]", "[]"},
-		{"내일 시행되는 판은 시행 예정이다",
+		{"내일 시행되는 버전은 시행 예정이다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-12-02")}, "[1]", "[2]"},
-		{"시행 예정 판이 여럿이면 시행일이 이른 것부터",
+		{"시행 예정 버전이 여럿이면 시행일이 이른 것부터",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(3, "ko", 3, "2026-12-20"), testDoc(2, "ko", 2, "2026-12-08")}, "[1]", "[2 3]"},
-		{"지금 문서보다 낮은 판은 시행일이 와도 지금 문서가 못 되므로 뺀다",
+		{"지금 문서보다 낮은 시행 전 버전은 지금 문서가 못 되므로 뺀다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-12-20"), testDoc(3, "ko", 3, "2026-11-25")}, "[3 1]", "[]"},
-		{"더 높은 판이 먼저 시행되면 낮은 판은 뺀다",
+		{"더 높은 버전이 먼저 시행되면 낮은 시행 전 버전은 뺀다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-12-20"), testDoc(3, "ko", 3, "2026-12-10")}, "[1]", "[3]"},
-		{"같은 날 시행되는 두 판은 높은 판만 남긴다",
+		{"사이에 낀 시행 전 버전만 밀려난다",
+			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-12-08"), testDoc(3, "ko", 3, "2026-12-20"), testDoc(4, "ko", 4, "2026-12-15")}, "[1]", "[2 4]"},
+		{"같은 날 시행되는 두 버전은 높은 버전만 남긴다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-12-08"), testDoc(3, "ko", 3, "2026-12-08")}, "[1]", "[3]"},
-		{"시행된 판이 없으면 시행 예정 판만",
+		// 시행일이 지나도 현재 문서였던 적이 없으므로 '이전 버전'에도 넣지 않는다.
+		{"현재 문서였던 적이 없는 시행된 버전은 이전 버전에서도 뺀다",
+			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "ko", 2, "2026-11-30"), testDoc(3, "ko", 3, "2026-11-25")}, "[3 1]", "[]"},
+		{"시행된 버전이 없으면 시행 예정 버전만",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-12-08")}, "[]", "[1]"},
-		{"다른 언어의 판은 섞지 않는다",
+		{"다른 언어의 버전은 섞지 않는다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "en", 1, "2026-12-08"), testDoc(3, "en", 2, "2026-12-09")}, "[1]", "[]"},
 		{"문서가 없으면 둘 다 빈 목록",
 			nil, "[]", "[]"},
@@ -57,6 +62,39 @@ func TestSplitLegaldocs(t *testing.T) {
 			}
 			if got := docIDs(upcoming); got != tt.upcoming {
 				t.Errorf("upcoming = %s, want %s", got, tt.upcoming)
+			}
+		})
+	}
+}
+
+// 영어 문서도 같은 규칙으로 나눈다(한국어 버전은 섞지 않는다).
+func TestSplitLegaldocsOtherLanguage(t *testing.T) {
+	docs := []Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "en", 1, "2026-11-12"), testDoc(3, "en", 2, "2026-12-08"), testDoc(4, "ko", 2, "2026-12-09")}
+	effective, upcoming := SplitLegaldocs(docs, "en", testToday)
+	if got := docIDs(effective); got != "[2]" {
+		t.Errorf("effective = %s, want [2]", got)
+	}
+	if got := docIDs(upcoming); got != "[3]" {
+		t.Errorf("upcoming = %s, want [3]", got)
+	}
+}
+
+// Read 가 무엇을 공개하는지는 이 함수가 정한다. 공개하면 안 되는 버전이 새어 나가지 않는지 본다.
+func TestIsPublicLegaldoc(t *testing.T) {
+	docs := []Legaldoc{
+		testDoc(1, "ko", 1, "2026-11-10"), // 이전 버전
+		testDoc(2, "ko", 2, "2026-11-30"), // 시행됐지만 3이 먼저 시행돼 현재 문서였던 적이 없다
+		testDoc(3, "ko", 3, "2026-11-25"), // 현재 버전
+		testDoc(4, "ko", 4, "2026-12-20"), // 5가 먼저 시행돼 현재 문서가 못 된다
+		testDoc(5, "ko", 5, "2026-12-10"), // 시행 예정
+		testDoc(6, "en", 1, "2026-12-08"), // 영어 첫 버전, 시행 예정
+	}
+	want := map[int64]bool{1: true, 2: false, 3: true, 4: false, 5: true, 6: true}
+
+	for _, d := range docs {
+		t.Run(fmt.Sprintf("id %d", d.Id), func(t *testing.T) {
+			if got := IsPublicLegaldoc(docs, d, testToday); got != want[d.Id] {
+				t.Errorf("IsPublicLegaldoc(id %d) = %v, want %v", d.Id, got, want[d.Id])
 			}
 		})
 	}
@@ -81,19 +119,19 @@ func TestPickLegaldocLang(t *testing.T) {
 		lang string
 		want string
 	}{
-		{"요청한 언어에 시행된 판이 있으면 그 언어",
+		{"요청한 언어에 시행된 버전이 있으면 그 언어",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "en", 1, "2026-11-10")}, "en", "en"},
 		{"요청한 언어에 문서가 없으면 한국어",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10")}, "en", "ko"},
-		{"요청한 언어에 시행 예정 판만 있으면 시행 중인 한국어 문서가 먼저다",
+		{"요청한 언어에 시행 예정 버전만 있으면 시행 중인 한국어 문서가 먼저다",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-11-10"), testDoc(2, "en", 1, "2026-12-08")}, "en", "ko"},
-		{"어디에도 시행된 판이 없으면 요청한 언어의 시행 예정 판",
+		{"어디에도 시행된 버전이 없으면 요청한 언어의 시행 예정 버전",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-12-08"), testDoc(2, "en", 1, "2026-12-08")}, "en", "en"},
-		{"어디에도 시행된 판이 없고 요청한 언어에 문서가 없으면 한국어 시행 예정 판",
+		{"어디에도 시행된 버전이 없고 요청한 언어에 문서가 없으면 한국어 시행 예정 버전",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-12-08")}, "en", "ko"},
-		{"한국어 시행 예정 판만 있어도 한국어",
+		{"한국어 시행 예정 버전만 있어도 한국어",
 			[]Legaldoc{testDoc(1, "ko", 1, "2026-12-08")}, "ko", "ko"},
-		{"아무 판도 없으면 요청한 언어 그대로",
+		{"아무 버전도 없으면 요청한 언어 그대로",
 			nil, "en", "en"},
 	}
 

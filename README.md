@@ -126,12 +126,12 @@ gowoobrogo/
 
 약관·개인정보 처리방침. 등록하면 gowoobro_web 이 `/{lang}/app/{프로젝트 id}/{type}` 페이지로 그려준다. 스키마는 `migrations/legaldoc_tb.sql`.
 
-시행일이 아직 오지 않은 버전도 **시행 예정**으로 공개한다. 개인정보 처리방침은 바꾸기 전에 바뀌는 날과 내용을 알려야 해서, 웹은 현재 버전 위에 시행일과 그 버전 링크를 띄운다. 시행 예정은 시행일에 현재 문서가 될 버전만이다 — 현재 문서보다 낮은 버전이나, 더 높은 버전이 같은 날이나 먼저 시행되는 버전은 빠진다(`models.SplitLegaldocs`).
+시행일이 아직 오지 않은 버전도 **시행 예정**으로 공개한다. 개인정보 처리방침은 바꾸기 전에 바뀌는 날과 내용을 알려야 해서, 웹은 현재 버전 위에 시행일과 그 버전 링크를 띄운다. 더 높은 버전이 같은 날이나 먼저 시행되는 버전은 한 번도 현재 문서가 되지 못하므로, 시행 전이든 뒤든 공개하지 않는다(`models.SplitLegaldocs`).
 
 | Method | Endpoint | 설명 |
 |:---:|:---|:---|
 | `GET` | `/api/legaldocs/current?project=&type=&lang=` | 시행 중인 문서(`item`) + 시행된 버전 목록(`versions`, 최신순) + 시행 예정 목록(`upcoming`, 시행일순) + 서버 기준 오늘(`today`) (공개, 해당 언어에 시행된 문서가 없으면 `ko`. 시행된 버전이 없으면 `item` 은 `null`) |
-| `GET` | `/api/legaldocs/:id` | 특정 버전 + 같은 문서의 `versions`·`upcoming`·`today` (공개, 시행된 것과 시행 예정인 것만) |
+| `GET` | `/api/legaldocs/:id` | 특정 버전 + 같은 문서의 `versions`·`upcoming`·`today` (공개, 시행된 것과 시행 예정인 것만. 그 밖의 버전과 없는 버전은 `item: null` 만 돌려준다) |
 | `GET` | `/api/legaldocs?project=` | 시행 전 포함 전체 (관리자) |
 | `POST` | `/api/legaldocs` | 새 버전 등록 — 버전 번호는 서버가 매긴다 (관리자) |
 | `PUT` | `/api/legaldocs` | 시행 전 버전 수정 (관리자, 시행 후에는 409) |
