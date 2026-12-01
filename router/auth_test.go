@@ -58,7 +58,7 @@ func TestPublicPathsNeedNoToken(t *testing.T) {
 		{http.MethodGet, "/api/answers"},           // FAB 답변 조회
 		{http.MethodOptions, "/api/projects"},      // CORS 프리플라이트
 		{http.MethodGet, "/api/legaldocs/current"}, // 약관 페이지 SSR
-		{http.MethodGet, "/api/legaldocs/7"},       // 약관 이전 버전
+		{http.MethodGet, "/api/legaldocs/7"},       // 약관 이전·시행 예정 버전
 	}
 
 	for _, tt := range public {
@@ -91,7 +91,7 @@ func TestProtectedPathsRequireToken(t *testing.T) {
 		{http.MethodPost, "/api/upload/index"}, // 파일 업로드
 		{http.MethodGet, "/api/ipblock"},       // 차단 목록 열람
 		{http.MethodDelete, "/api/questions"},
-		{http.MethodGet, "/api/legaldocs"},  // 시행 전 초안이 섞인 전체 목록
+		{http.MethodGet, "/api/legaldocs"},  // 관리 화면용 전체 목록
 		{http.MethodGet, "/api/legaldocs/"}, // 끝 슬래시로 우회 시도
 		{http.MethodPost, "/api/legaldocs"},
 		{http.MethodPut, "/api/legaldocs"},

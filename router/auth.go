@@ -50,8 +50,9 @@ func isPublicPath(method, path string) bool {
 		return true
 
 	// 약관·개인정보 처리방침 페이지(SSR). 스토어 심사와 앱 내 링크가 로그인 없이
-	// 열어야 한다. 프로젝트별 전체 목록(GET /api/legaldocs)은 시행 전 초안이
-	// 섞여 있으므로 열지 않는다 — 접두어가 아니라 하위 경로만 통과시킨다.
+	// 열어야 한다. 하위 경로는 시행된 버전과 시행 예정인 버전만 내준다. 프로젝트별
+	// 전체 목록(GET /api/legaldocs)은 시행 예정이 아닌 시행 전 버전까지 섞인 관리
+	// 화면용이라 열지 않는다 — 접두어가 아니라 하위 경로만 통과시킨다.
 	case method == http.MethodGet && strings.HasPrefix(path, "/api/legaldocs/"):
 		return true
 
